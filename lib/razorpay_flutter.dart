@@ -26,6 +26,10 @@ class Razorpay {
   static const EventChannel _merchantEventChannel =
       EventChannel('razorpay_flutter/merchant_events');
 
+  /// The instance that collects results arriving when no [open] call is
+  /// waiting for them, i.e. the last one to register a listener.
+  static Razorpay? _resultCollector;
+
   // EventEmitter instance used for communication
   late EventEmitter _eventEmitter;
 
@@ -144,17 +148,32 @@ class Razorpay {
       handler(event.eventData);
     };
     _eventEmitter.on(event, null, cb);
+    _resultCollector = this;
+    _channel.setMethodCallHandler(_handlePlatformCall);
     _resync();
   }
 
   /// Clears all event listeners
   void clear() {
+    if (_resultCollector == this) {
+      _resultCollector = null;
+    }
     _rawMapEvents.clear();
     _merchantEventSubscription?.cancel();
     _merchantEventSubscription = null;
     _onMerchantEvent = null;
     _subscribedAnalyticsEvents = null;
     _eventEmitter.clear();
+  }
+
+  /// Handles calls made by the platform.
+  ///
+  /// If the app was restarted while checkout was open, its result arrives after
+  /// [_resync] has already run, so the platform announces it separately.
+  static Future<void> _handlePlatformCall(MethodCall call) async {
+    if (call.method == 'resultAvailable') {
+      _resultCollector?._resync();
+    }
   }
 
   /// Retrieves lost responses from platform

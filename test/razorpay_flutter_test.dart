@@ -200,5 +200,68 @@ void main() {
         });
       });
     });
+
+    group('result announced by the platform', () {
+      late List<Map<dynamic, dynamic>> undelivered;
+
+      // Simulates a result arriving while no open() call is waiting for it,
+      // e.g. because Android restarted the app during checkout.
+      Future<void> announceResult(Map<dynamic, dynamic> result) async {
+        undelivered.add(result);
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+          channel.name,
+          channel.codec
+              .encodeMethodCall(const MethodCall('resultAvailable')),
+          (_) {},
+        );
+        await pumpEventQueue();
+      }
+
+      final success = {
+        'type': 0,
+        'data': {'razorpay_payment_id': 'pay_123'},
+      };
+
+      setUp(() {
+        undelivered = [];
+        channel.setMockMethodCallHandler((MethodCall call) async {
+          return call.method == 'resync' && undelivered.isNotEmpty
+              ? undelivered.removeAt(0)
+              : null;
+        });
+      });
+
+      test('is emitted once', () async {
+        final payments = <String?>[];
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            (PaymentSuccessResponse r) => payments.add(r.paymentId));
+        razorpay.on(Razorpay.EVENT_PAYMENT_ERROR,
+            (PaymentFailureResponse r) => fail('unexpected error'));
+        await pumpEventQueue();
+        expect(payments, isEmpty);
+
+        await announceResult(success);
+
+        expect(payments, ['pay_123']);
+      });
+
+      test('is kept for the next listener after clear', () async {
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            (PaymentSuccessResponse r) => fail('listener was cleared'));
+        await pumpEventQueue();
+        razorpay.clear();
+
+        await announceResult(success);
+        expect(undelivered, hasLength(1));
+
+        final payments = <String?>[];
+        Razorpay().on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            (PaymentSuccessResponse r) => payments.add(r.paymentId));
+        await pumpEventQueue();
+
+        expect(payments, ['pay_123']);
+      });
+    });
   });
 }

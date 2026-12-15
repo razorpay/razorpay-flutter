@@ -29,8 +29,7 @@ import io.flutter.plugin.common.PluginRegistry.ActivityResultListener;
 public class RazorpayDelegate implements ActivityResultListener, ExternalWalletListener, PaymentResultWithDataListener, EventCallback {
 
     private final Activity activity;
-    private Result pendingResult;
-    private Map<String, Object> pendingReply;
+    private final CheckoutResults checkoutResults;
 
     // Response codes for communicating with plugin
     private static final int CODE_PAYMENT_SUCCESS = 0;
@@ -50,8 +49,9 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
     private EventChannel.EventSink merchantEventSink;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public RazorpayDelegate(Activity activity) {
+    RazorpayDelegate(Activity activity, CheckoutResults checkoutResults) {
         this.activity = activity;
+        this.checkoutResults = checkoutResults;
     }
 
     void setPackageName(String packageName){
@@ -80,13 +80,13 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
     }
 
     void openCheckout(Map<String, Object> arguments, Result result) {
-         this.pendingResult = result;
         JSONObject options = new JSONObject(arguments);
         if (activity.getPackageName().equalsIgnoreCase(packageName)){
             Intent intent = new Intent(activity, CheckoutActivity.class);
             intent.putExtra("OPTIONS", options.toString());
             intent.putExtra("FRAMEWORK", "flutter");
             activity.startActivityForResult(intent, Checkout.RZP_REQUEST_CODE);
+            checkoutResults.await(result);
         }
      }
 
@@ -100,25 +100,6 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
                 merchantEventSink.success(payloadJson);
             }
         });
-    }
-
-    private void sendReply(Map<String, Object> data) {
-        try{
-            
-            if (pendingResult != null) {
-                pendingResult.success(data);
-                pendingReply = null;
-            } else {
-                pendingReply = data;
-            }
-        }catch(Exception e){
-            //no-op
-        }
-    }
-
-    public void resync(Result result) {
-        result.success(pendingReply);
-        pendingReply = null;
     }
 
     private static int translateRzpPaymentError(int errorCode) {
@@ -175,7 +156,7 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
             data.put("responseBody", resp);
         }
         reply.put("data", data);
-        sendReply(reply);
+        checkoutResults.deliver(reply);
     }
 
     @Override
@@ -194,7 +175,7 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
             } catch (Exception e) {}
         }
         reply.put("data", data);
-        sendReply(reply);
+        checkoutResults.deliver(reply);
     }
 
     @Override
@@ -217,7 +198,7 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
         data.put("external_wallet", walletName);
         reply.put("data", data);
 
-        sendReply(reply);
+        checkoutResults.deliver(reply);
     }
 
 }

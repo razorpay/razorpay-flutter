@@ -31,13 +31,16 @@ public class RazorpayFlutterPlugin implements FlutterPlugin, MethodCallHandler, 
     private static final String MERCHANT_EVENT_CHANNEL_NAME = "razorpay_flutter/merchant_events";
 
     private EventChannel.EventSink merchantEventSink;
+    private MethodChannel channel;
+    private final CheckoutResults checkoutResults =
+        new CheckoutResults(() -> channel.invokeMethod("resultAvailable", null));
 
     public RazorpayFlutterPlugin() {
     }
 
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
-        MethodChannel channel = new MethodChannel(binding.getBinaryMessenger(), CHANNEL_NAME);
+        channel = new MethodChannel(binding.getBinaryMessenger(), CHANNEL_NAME);
         channel.setMethodCallHandler(this);
         EventChannel merchantEventChannel = new EventChannel(binding.getBinaryMessenger(), MERCHANT_EVENT_CHANNEL_NAME);
         merchantEventChannel.setStreamHandler(new EventChannel.StreamHandler() {
@@ -84,7 +87,7 @@ public class RazorpayFlutterPlugin implements FlutterPlugin, MethodCallHandler, 
                 razorpayDelegate.openCheckout((Map<String, Object>) call.arguments, result);
                 break;
             case "resync":
-                razorpayDelegate.resync(result);
+                result.success(checkoutResults.takeUndelivered());
                 break;
             case "subscribeToAnalyticsEvents":
                 @SuppressWarnings("unchecked")
@@ -102,7 +105,7 @@ public class RazorpayFlutterPlugin implements FlutterPlugin, MethodCallHandler, 
 
     @Override
     public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
-        this.razorpayDelegate = new RazorpayDelegate(binding.getActivity());
+        this.razorpayDelegate = new RazorpayDelegate(binding.getActivity(), checkoutResults);
         this.pluginBinding = binding;
         razorpayDelegate.setPackageName(binding.getActivity().getPackageName());
         if (merchantEventSink != null) {
