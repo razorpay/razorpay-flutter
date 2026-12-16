@@ -1,3 +1,7 @@
+## Unreleased
+
+- Android: the plugin now uses a fixed version of the Razorpay Android SDK (`checkout` 1.6.41 with `standard-core` 1.7.23). Previously each build picked up the latest SDK release, so a faulty release could break checkout in apps that had changed nothing.
+
 ## 1.4.7
 
 - Added Swift Package Manager support for iOS. The plugin now ships `ios/razorpay_flutter/Package.swift` alongside the existing podspec, so apps using either of Flutter's iOS dependency managers build without extra setup. CocoaPods integration is unchanged.
