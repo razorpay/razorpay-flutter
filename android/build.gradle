@@ -34,6 +34,11 @@ android {
     }
     dependencies {
         implementation fileTree(dir: 'libs', include: ['*.jar'])
-        api 'com.razorpay:checkout:1.6.+'
+        // Keep these exact. The checkout POM asks for the LATEST standard-core, so without the
+        // exclude every SDK release reaches apps on their next build, untested with this plugin.
+        api('com.razorpay:checkout:1.6.41') {
+            exclude group: 'com.razorpay', module: 'standard-core'
+        }
+        api 'com.razorpay:standard-core:1.7.23'
     }
 }
