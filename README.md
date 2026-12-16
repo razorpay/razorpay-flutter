@@ -114,6 +114,8 @@ void _handleExternalWallet(ExternalWalletResponse response) {
 }
 ```
 
+On Android, the system may restart your app while the customer is paying in another app. The result is then delivered to the listeners your app attaches after the restart, so attach them at startup if you need to handle it right away. Always confirm the payment status on your server as well, for example with [webhooks](https://razorpay.com/docs/webhooks/).
+
 To clear event listeners, use the `clear` method on the `Razorpay` instance.
 
 ```dart

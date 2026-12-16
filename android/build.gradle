@@ -35,5 +35,6 @@ android {
     dependencies {
         implementation fileTree(dir: 'libs', include: ['*.jar'])
         api 'com.razorpay:checkout:1.6.+'
+        testImplementation 'junit:junit:4.13.2'
     }
 }

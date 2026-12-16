@@ -1,3 +1,7 @@
+## Unreleased
+
+- Android: fixed payment results being lost, with no callback fired, when the system destroyed the app's activity during checkout (for example while the customer was paying in a UPI app) or when checkout was opened twice.
+
 ## 1.4.7
 
 - Added Swift Package Manager support for iOS. The plugin now ships `ios/razorpay_flutter/Package.swift` alongside the existing podspec, so apps using either of Flutter's iOS dependency managers build without extra setup. CocoaPods integration is unchanged.
