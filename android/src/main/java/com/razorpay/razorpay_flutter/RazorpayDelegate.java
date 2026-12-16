@@ -162,7 +162,7 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
             Iterator<String> keys = errorObj.keys();
             while (keys.hasNext()) {
                 String key = keys.next();
-                resp.put(key, errorObj.get(key));
+                resp.put(key, JsonValues.toCodecValue(errorObj.get(key)));
             }
             resp.put("metadata", metadataHash);
             resp.put("email", paymentData != null ? paymentData.getUserEmail() : null);
