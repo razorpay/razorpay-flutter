@@ -42,7 +42,7 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
     private static final int INVALID_OPTIONS = 1;
     private static final int PAYMENT_CANCELLED = 2;
     private static final int TLS_ERROR = 3;
-    private static final int INCOMPATIBLE_PLUGIN = 3;
+    private static final int INCOMPATIBLE_PLUGIN = 4;
     private static final int UNKNOWN_ERROR = 100;
     private static final String TAG = "RazorpayFlutter";
 
@@ -184,14 +184,14 @@ public class RazorpayDelegate implements ActivityResultListener, ExternalWalletL
         reply.put("type", CODE_PAYMENT_SUCCESS);
 
         Map<String, Object> data = new HashMap<>();
-        data.put("razorpay_payment_id", paymentData.getPaymentId());
-        data.put("razorpay_order_id", paymentData.getOrderId());
-        data.put("razorpay_signature", paymentData.getSignature());
-
-        if (paymentData.getData().has("razorpay_subscription_id")) {
-            try {
-                data.put("razorpay_subscription_id", paymentData.getData().optString("razorpay_subscription_id"));
-            } catch (Exception e) {}
+        data.put("razorpay_payment_id", paymentData != null ? paymentData.getPaymentId() : paymentId);
+        if (paymentData != null) {
+            data.put("razorpay_order_id", paymentData.getOrderId());
+            data.put("razorpay_signature", paymentData.getSignature());
+            JSONObject extra = paymentData.getData();
+            if (extra != null && extra.has("razorpay_subscription_id")) {
+                data.put("razorpay_subscription_id", extra.optString("razorpay_subscription_id"));
+            }
         }
         reply.put("data", data);
         sendReply(reply);

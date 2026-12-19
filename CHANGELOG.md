@@ -1,3 +1,11 @@
+## Unreleased
+
+- Registering the same handler again with `on()` no longer delivers each result twice, and each handler gets the payload shape it registered for (`rawMap`).
+- A malformed reply from the platform, or a platform error from `open()`, now fires `EVENT_PAYMENT_ERROR` with `UNKNOWN_ERROR` instead of throwing. Results that arrive before their listener is registered are delivered once it is.
+- `INCOMPATIBLE_PLUGIN` is now reported as `4` on Android and iOS; it was `3`, the same as `TLS_ERROR`.
+- iOS: a checkout result is no longer lost when `open()` is called again before the first checkout finishes, and `resync` returns a result that arrived with no call waiting.
+- iOS: the CocoaPods dependency on `razorpay-pod` is limited to `~> 1.5`, matching Swift Package Manager.
+
 ## 1.4.7
 
 - Added Swift Package Manager support for iOS. The plugin now ships `ios/razorpay_flutter/Package.swift` alongside the existing podspec, so apps using either of Flutter's iOS dependency managers build without extra setup. CocoaPods integration is unchanged.
