@@ -88,7 +88,7 @@ void main() {
 
       test('passes options correctly', () async {
         var options = {
-          'key': 'rzp_test_1DP5mmOlF5G5aa',
+          'key': 'rzp_test_xxx',
           'amount': 2000,
           'name': 'Acme Corp.',
           'description': 'Fine T-Shirt',
@@ -198,6 +198,163 @@ void main() {
 
           razorpay.open({'key': 'rzp_test_xxx'});
         });
+      });
+    });
+
+    group('result handling', () {
+      void mockOpen(Future<dynamic> Function() reply) {
+        channel.setMockMethodCallHandler((MethodCall call) async {
+          return call.method == 'open' ? reply() : null;
+        });
+      }
+
+      setUp(() {
+        razorpay.clear();
+      });
+
+      test('delivers once when the same handler is registered twice', () {
+        mockOpen(() async => {
+              'type': 0,
+              'data': {'razorpay_payment_id': 'pay_123'}
+            });
+        final handler = expectAsync1((PaymentSuccessResponse response) {
+          expect(response.paymentId, equals('pay_123'));
+        }, count: 1);
+
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, handler);
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, handler);
+        razorpay.open({'key': 'rzp_test_xxx'});
+      });
+
+      test('gives typed and raw handlers of one event their own shape', () {
+        mockOpen(() async => {
+              'type': 0,
+              'data': {'razorpay_payment_id': 'pay_123'}
+            });
+
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            expectAsync1((PaymentSuccessResponse response) {
+          expect(response.paymentId, equals('pay_123'));
+        }, count: 1));
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            expectAsync1((Map<dynamic, dynamic> response) {
+          expect(response['razorpay_payment_id'], equals('pay_123'));
+        }, count: 1), rawMap: true);
+        razorpay.open({'key': 'rzp_test_xxx'});
+      });
+
+      test('does not crash when a reply has no data', () {
+        mockOpen(() async => {'type': 0});
+
+        razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+            expectAsync1((PaymentSuccessResponse response) {
+          expect(response.paymentId, isNull);
+        }, count: 1));
+        razorpay.open({'key': 'rzp_test_xxx'});
+      });
+
+      test('reports a reply of unknown shape as a payment error', () {
+        mockOpen(() async => 'not a map');
+
+        razorpay.on(Razorpay.EVENT_PAYMENT_ERROR,
+            expectAsync1((PaymentFailureResponse response) {
+          expect(response.code, equals(Razorpay.UNKNOWN_ERROR));
+        }, count: 1));
+        razorpay.open({'key': 'rzp_test_xxx'});
+      });
+
+      test('reports a platform error from open as a payment error', () {
+        mockOpen(() async =>
+            throw PlatformException(code: 'failed', message: 'Checkout failed'));
+
+        razorpay.on(Razorpay.EVENT_PAYMENT_ERROR,
+            expectAsync1((PaymentFailureResponse response) {
+          expect(response.code, equals(Razorpay.UNKNOWN_ERROR));
+          expect(response.message, equals('Checkout failed'));
+        }, count: 1));
+        razorpay.open({'key': 'rzp_test_xxx'});
+      });
+
+      test('keeps a result that arrives before its listener', () async {
+        mockOpen(() async => {
+              'type': 1,
+              'data': {'code': Razorpay.PAYMENT_CANCELLED, 'message': 'Cancelled'}
+            });
+
+        razorpay.open({'key': 'rzp_test_xxx'});
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+
+        razorpay.on(Razorpay.EVENT_PAYMENT_ERROR,
+            expectAsync1((PaymentFailureResponse response) {
+          expect(response.code, equals(Razorpay.PAYMENT_CANCELLED));
+        }, count: 1));
+      });
+
+      group('waiting on the platform', () {
+        late List<Map<dynamic, dynamic>> pending;
+
+        Future<void> reportPending(String paymentId) async {
+          pending.add({
+            'type': 0,
+            'data': {'razorpay_payment_id': paymentId}
+          });
+          await TestDefaultBinaryMessengerBinding
+              .instance.defaultBinaryMessenger
+              .handlePlatformMessage(
+                  channel.name,
+                  channel.codec
+                      .encodeMethodCall(const MethodCall('replyPending')),
+                  (_) {});
+          await pumpEventQueue();
+        }
+
+        setUp(() {
+          pending = [];
+          channel.setMockMethodCallHandler((MethodCall call) async {
+            return call.method == 'resync' && pending.isNotEmpty
+                ? pending.removeAt(0)
+                : null;
+          });
+        });
+
+        test('is delivered to registered listeners', () async {
+          final paid = <String?>[];
+          razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+              (PaymentSuccessResponse r) => paid.add(r.paymentId));
+          await pumpEventQueue();
+
+          await reportPending('pay_1');
+          await reportPending('pay_2');
+
+          expect(paid, equals(['pay_1', 'pay_2']));
+        });
+
+        test('stays there after clear until the next listener', () async {
+          final cleared = <String?>[];
+          razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+              (PaymentSuccessResponse r) => cleared.add(r.paymentId));
+          await pumpEventQueue();
+          razorpay.clear();
+          await reportPending('pay_1');
+          await reportPending('pay_2');
+          expect(pending, hasLength(2));
+
+          final paid = <String?>[];
+          Razorpay().on(Razorpay.EVENT_PAYMENT_SUCCESS,
+              (PaymentSuccessResponse r) => paid.add(r.paymentId));
+          await pumpEventQueue();
+
+          expect(cleared, isEmpty);
+          expect(paid, equals(['pay_1', 'pay_2']));
+        });
+      });
+
+      test('ignores fields of the wrong type', () {
+        final response =
+            PaymentFailureResponse.fromMap({'code': '2', 'message': 42});
+
+        expect(response.code, isNull);
+        expect(response.message, isNull);
       });
     });
   });

@@ -36,7 +36,10 @@ public class SwiftRazorpayFlutterPlugin: NSObject, FlutterPlugin {
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
         case "open":
-            let options = call.arguments as! Dictionary<String, Any>
+            guard let options = call.arguments as? Dictionary<String, Any> else {
+                result(FlutterError(code: "INVALID_OPTIONS", message: "Options must be a map.", details: nil))
+                return
+            }
             let viewController = Self.rootViewController()
             razorpayDelegate.open(options: options, result: result, from: viewController)
         case "resync":

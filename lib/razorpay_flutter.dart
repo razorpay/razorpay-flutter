@@ -34,11 +34,12 @@ class Razorpay {
   void Function(String payloadJson)? _onMerchantEvent;
   StreamSubscription<dynamic>? _merchantEventSubscription;
 
-  /// Tracks event registrations that should receive the raw native
-  /// response map instead of the typed response classes. This lets
-  /// merchants share a single handler between razorpay_flutter and
-  /// razorpay_flutter_customui.
-  final Set<String> _rawMapEvents = <String>{};
+  /// Listeners added through [on], by event and handler, so registering the
+  /// same handler again replaces it instead of delivering results twice.
+  final Map<String, Map<Function, Listener>> _listeners = {};
+
+  /// Results that arrived while no listener was registered for their event.
+  final List<MapEntry<String, Map<dynamic, dynamic>>> _undelivered = [];
 
   Razorpay() {
     _eventEmitter = EventEmitter();
@@ -51,8 +52,7 @@ class Razorpay {
       List<String> events, void Function(String payloadJson) onEvent) {
     _subscribedAnalyticsEvents = List.from(events);
     _onMerchantEvent = onEvent;
-    _channel.invokeMethod(
-        'subscribeToAnalyticsEvents', <String, dynamic>{'events': events});
+    _invoke('subscribeToAnalyticsEvents', <String, dynamic>{'events': events});
     _merchantEventSubscription?.cancel();
     _merchantEventSubscription =
         _merchantEventChannel.receiveBroadcastStream().listen(
@@ -82,48 +82,77 @@ class Razorpay {
       return;
     }
 
-    var response = await _channel.invokeMethod('open', options);
-    _handleResult(response);
+    dynamic response;
+    try {
+      response = await _channel.invokeMethod('open', options);
+    } catch (e) {
+      _emit(EVENT_PAYMENT_ERROR, {
+        'code': UNKNOWN_ERROR,
+        'message': e is PlatformException ? (e.message ?? e.code) : '$e'
+      });
+      return;
+    }
+    // A call replaced by a newer open() gets no result.
+    if (response != null) {
+      _handleResult(response);
+    }
   }
 
   /// Handles checkout response from platform
-  void _handleResult(Map<dynamic, dynamic> response) {
-    String eventName;
-    Map<dynamic, dynamic>? data = response["data"];
+  void _handleResult(dynamic response) {
+    final type = response is Map ? response['type'] : null;
+    final data = response is Map ? response['data'] : null;
+    final payload = data is Map ? data : <dynamic, dynamic>{};
 
-    dynamic payload;
-
-    switch (response['type']) {
+    switch (type) {
       case _CODE_PAYMENT_SUCCESS:
-        eventName = EVENT_PAYMENT_SUCCESS;
-        payload = _rawMapEvents.contains(EVENT_PAYMENT_SUCCESS)
-            ? (data ?? <dynamic, dynamic>{})
-            : PaymentSuccessResponse.fromMap(data!);
+        _emit(EVENT_PAYMENT_SUCCESS, payload);
         break;
 
       case _CODE_PAYMENT_ERROR:
-        eventName = EVENT_PAYMENT_ERROR;
-        payload = _rawMapEvents.contains(EVENT_PAYMENT_ERROR)
-            ? (data ?? <dynamic, dynamic>{})
-            : PaymentFailureResponse.fromMap(data!);
+        _emit(EVENT_PAYMENT_ERROR, payload);
         break;
 
       case _CODE_PAYMENT_EXTERNAL_WALLET:
-        eventName = EVENT_EXTERNAL_WALLET;
-        payload = _rawMapEvents.contains(EVENT_EXTERNAL_WALLET)
-            ? (data ?? <dynamic, dynamic>{})
-            : ExternalWalletResponse.fromMap(data!);
+        _emit(EVENT_EXTERNAL_WALLET, payload);
         break;
 
       default:
-        eventName = 'error';
-        payload = _rawMapEvents.contains(EVENT_PAYMENT_ERROR)
-            ? (data ?? <dynamic, dynamic>{})
-            : PaymentFailureResponse(
-                UNKNOWN_ERROR, 'An unknown error occurred.', null);
+        _emit(EVENT_PAYMENT_ERROR,
+            {'code': UNKNOWN_ERROR, 'message': 'An unknown error occurred.'});
     }
+  }
 
-    _eventEmitter.emit(eventName, null, payload);
+  void _emit(String event, Map<dynamic, dynamic> data) {
+    if (_eventEmitter.getListenersCount(event) == 0) {
+      _undelivered.add(MapEntry(event, data));
+      return;
+    }
+    _eventEmitter.emit(event, null, data);
+  }
+
+  void _deliverUndelivered(String event) {
+    if (_eventEmitter.getListenersCount(event) == 0) {
+      return;
+    }
+    final pending = _undelivered.where((e) => e.key == event).toList();
+    _undelivered.removeWhere((e) => e.key == event);
+    for (final result in pending) {
+      _eventEmitter.emit(event, null, result.value);
+    }
+  }
+
+  static dynamic _typedPayload(String event, Map<dynamic, dynamic> data) {
+    switch (event) {
+      case EVENT_PAYMENT_SUCCESS:
+        return PaymentSuccessResponse.fromMap(data);
+      case EVENT_PAYMENT_ERROR:
+        return PaymentFailureResponse.fromMap(data);
+      case EVENT_EXTERNAL_WALLET:
+        return ExternalWalletResponse.fromMap(data);
+      default:
+        return data;
+    }
   }
 
   /// Registers event listeners for payment events.
@@ -134,22 +163,25 @@ class Razorpay {
   /// the same handler between `razorpay_flutter` and
   /// `razorpay_flutter_customui`.
   void on(String event, Function handler, {bool rawMap = false}) {
-    if (rawMap) {
-      _rawMapEvents.add(event);
-    } else {
-      _rawMapEvents.remove(event);
+    final listeners = _listeners.putIfAbsent(event, () => {});
+    final existing = listeners.remove(handler);
+    if (existing != null) {
+      _eventEmitter.off(existing);
     }
 
-    EventCallback cb = (event, cont) {
-      handler(event.eventData);
+    EventCallback cb = (ev, cont) {
+      final data = ev.eventData as Map<dynamic, dynamic>;
+      handler(rawMap ? data : _typedPayload(event, data));
     };
-    _eventEmitter.on(event, null, cb);
+    listeners[handler] = _eventEmitter.on(event, null, cb);
+    Future(() => _deliverUndelivered(event));
+    _channel.setMethodCallHandler(_handlePlatformCall);
     _resync();
   }
 
   /// Clears all event listeners
   void clear() {
-    _rawMapEvents.clear();
+    _listeners.clear();
     _merchantEventSubscription?.cancel();
     _merchantEventSubscription = null;
     _onMerchantEvent = null;
@@ -157,11 +189,31 @@ class Razorpay {
     _eventEmitter.clear();
   }
 
+  /// The platform reports a result that has no [open] call waiting, for example
+  /// after Android restarted the app during checkout.
+  Future<void> _handlePlatformCall(MethodCall call) async {
+    // Without listeners the result stays on the platform for the next on().
+    if (call.method == 'replyPending' && _listeners.isNotEmpty) {
+      _resync();
+    }
+  }
+
   /// Retrieves lost responses from platform
   void _resync() async {
-    var response = await _channel.invokeMethod('resync');
-    if (response != null) {
+    var response = await _invoke('resync');
+    if (response is Map && response['type'] != null) {
       _handleResult(response);
+      _resync();
+    }
+  }
+
+  /// Calls the platform without throwing; these calls have no caller to report to.
+  Future<dynamic> _invoke(String method, [dynamic arguments]) async {
+    try {
+      return await _channel.invokeMethod(method, arguments);
+    } catch (e) {
+      debugPrint('[RazorpayFlutter] $method failed: $e');
+      return null;
     }
   }
 
@@ -188,9 +240,9 @@ class PaymentSuccessResponse {
       this.paymentId, this.orderId, this.signature, this.data);
 
   static PaymentSuccessResponse fromMap(Map<dynamic, dynamic> map) {
-    String? paymentId = map["razorpay_payment_id"];
-    String? signature = map["razorpay_signature"];
-    String? orderId = map["razorpay_order_id"];
+    String? paymentId = _asString(map["razorpay_payment_id"]);
+    String? signature = _asString(map["razorpay_signature"]);
+    String? orderId = _asString(map["razorpay_order_id"]);
     Map<dynamic, dynamic> data = map;
     return new PaymentSuccessResponse(paymentId, orderId, signature, data);
   }
@@ -204,8 +256,9 @@ class PaymentFailureResponse {
   PaymentFailureResponse(this.code, this.message, this.error);
 
   static PaymentFailureResponse fromMap(Map<dynamic, dynamic> map) {
-    var code = map["code"] as int?;
-    var message = map["message"] as String?;
+    var rawCode = map["code"];
+    var code = rawCode is int ? rawCode : null;
+    var message = _asString(map["message"]);
     var rawBody = map["responseBody"];
     var responseBody = rawBody is Map<dynamic, dynamic> ? rawBody : null;
     return new PaymentFailureResponse(code, message, responseBody);
@@ -218,7 +271,9 @@ class ExternalWalletResponse {
   ExternalWalletResponse(this.walletName);
 
   static ExternalWalletResponse fromMap(Map<dynamic, dynamic> map) {
-    var walletName = map["external_wallet"] as String?;
+    var walletName = _asString(map["external_wallet"]);
     return new ExternalWalletResponse(walletName);
   }
 }
+
+String? _asString(dynamic value) => value is String ? value : null;

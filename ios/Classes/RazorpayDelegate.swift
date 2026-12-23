@@ -13,7 +13,7 @@ public class RazorpayDelegate: NSObject, RazorpayPaymentCompletionProtocolWithDa
     static let INVALID_OPTIONS = 1
     static let PAYMENT_CANCELLED = 2
     static let TLS_ERROR = 3
-    static let INCOMPATIBLE_PLUGIN = 3
+    static let INCOMPATIBLE_PLUGIN = 4
     static let UNKNOWN_ERROR = 100
     
     public func onExternalWalletSelected(_ walletName: String, withPaymentData paymentData: [AnyHashable : Any]?) {
@@ -23,11 +23,13 @@ public class RazorpayDelegate: NSObject, RazorpayPaymentCompletionProtocolWithDa
         var data = [String:Any]()
         data["external_wallet"] = walletName
         response["data"] = data
-        
-        pendingResult(response as NSDictionary)
+
+        sendReply(response as NSDictionary)
     }
-    
-    private var pendingResult: FlutterResult!
+
+    private var pendingResult: FlutterResult?
+    // Kept for resync when a result arrives with no open() call waiting.
+    private var pendingReply: NSDictionary?
     private var subscribedAnalyticsEvents: [String]?
     var merchantEventSink: FlutterEventSink?
 
@@ -57,18 +59,29 @@ public class RazorpayDelegate: NSObject, RazorpayPaymentCompletionProtocolWithDa
         errorData["responseBody"] = data
         
         response["data"] = errorData
-        pendingResult(response as NSDictionary)
+        sendReply(response as NSDictionary)
     }
     
     public func onPaymentSuccess(_ payment_id: String, andData data: [AnyHashable: Any]?) {
         var response = [String:Any]()
         response["type"] = RazorpayDelegate.CODE_PAYMENT_SUCCESS
         response["data"] = data
-        
-        pendingResult(response as NSDictionary)
+
+        sendReply(response as NSDictionary)
     }
-    
+
+    private func sendReply(_ reply: NSDictionary) {
+        if let result = pendingResult {
+            pendingResult = nil
+            result(reply)
+        } else {
+            pendingReply = reply
+        }
+    }
+
     public func open(options: Dictionary<String, Any>, result: @escaping FlutterResult, from viewController: UIViewController?) {
+        // Finish an earlier call that is still waiting, so it does not hang.
+        pendingResult?(nil)
         self.pendingResult = result
         let key = options["key"] as? String
         var options = options
@@ -90,7 +103,8 @@ public class RazorpayDelegate: NSObject, RazorpayPaymentCompletionProtocolWithDa
     }
     
     public func resync(result: @escaping FlutterResult) {
-        result(nil)
+        result(pendingReply)
+        pendingReply = nil
     }
     
     static func translateRzpPaymentError(errorCode: Int) -> Int {
@@ -101,6 +115,10 @@ public class RazorpayDelegate: NSObject, RazorpayPaymentCompletionProtocolWithDa
             return INVALID_OPTIONS
         case 2:
             return PAYMENT_CANCELLED
+        case 3:
+            return TLS_ERROR
+        case 4:
+            return INCOMPATIBLE_PLUGIN
         default:
             return UNKNOWN_ERROR
         }

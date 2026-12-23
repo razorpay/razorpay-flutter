@@ -34,7 +34,7 @@ jobs:
           exit 0
       - name: Failed
         id: failed
-        if: (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && github.ref != 'refs/heads/master'
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: |
           echo 'Failing the workflow for github security status check.'
           curl -X POST -H "Content-Type: application/json" -H "Authorization: token ${{ github.token }}" \
@@ -42,7 +42,7 @@ jobs:
           https://api.github.com/repos/${{ github.repository }}/statuses/${{ env.githubCommit }}
           exit 1
       - name: Success
-        if: steps.failed.conclusion == 'skipped' || github.ref != 'refs/heads/master'
+        if: steps.failed.conclusion == 'skipped'
         run: |
           echo 'Status check has passed!'
           curl -X POST -H "Content-Type: application/json" -H "Authorization: token ${{ github.token }}" \
