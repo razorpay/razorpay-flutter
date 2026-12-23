@@ -25,7 +25,10 @@ import io.flutter.plugin.common.MethodChannel.Result;
  */
 public class RazorpayFlutterPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {
 
-    private RazorpayDelegate razorpayDelegate;
+    private MethodChannel channel;
+    // Outlives the activity, which Android can recreate while checkout is open.
+    private final RazorpayDelegate razorpayDelegate =
+        new RazorpayDelegate(() -> channel.invokeMethod("replyPending", null));
     private ActivityPluginBinding pluginBinding;
     private static final String CHANNEL_NAME = "razorpay_flutter";
     private static final String MERCHANT_EVENT_CHANNEL_NAME = "razorpay_flutter/merchant_events";
@@ -37,24 +40,20 @@ public class RazorpayFlutterPlugin implements FlutterPlugin, MethodCallHandler, 
 
     @Override
     public void onAttachedToEngine(@NonNull FlutterPluginBinding binding) {
-        MethodChannel channel = new MethodChannel(binding.getBinaryMessenger(), CHANNEL_NAME);
+        channel = new MethodChannel(binding.getBinaryMessenger(), CHANNEL_NAME);
         channel.setMethodCallHandler(this);
         EventChannel merchantEventChannel = new EventChannel(binding.getBinaryMessenger(), MERCHANT_EVENT_CHANNEL_NAME);
         merchantEventChannel.setStreamHandler(new EventChannel.StreamHandler() {
             @Override
             public void onListen(Object arguments, EventChannel.EventSink events) {
                 merchantEventSink = events;
-                if (razorpayDelegate != null) {
-                    razorpayDelegate.setMerchantEventSink(merchantEventSink);
-                }
+                razorpayDelegate.setMerchantEventSink(merchantEventSink);
             }
 
             @Override
             public void onCancel(Object arguments) {
                 merchantEventSink = null;
-                if (razorpayDelegate != null) {
-                    razorpayDelegate.setMerchantEventSink(null);
-                }
+                razorpayDelegate.setMerchantEventSink(null);
             }
         });
     }
@@ -102,12 +101,9 @@ public class RazorpayFlutterPlugin implements FlutterPlugin, MethodCallHandler, 
 
     @Override
     public void onAttachedToActivity(@NonNull ActivityPluginBinding binding) {
-        this.razorpayDelegate = new RazorpayDelegate(binding.getActivity());
+        razorpayDelegate.setActivity(binding.getActivity());
         this.pluginBinding = binding;
         razorpayDelegate.setPackageName(binding.getActivity().getPackageName());
-        if (merchantEventSink != null) {
-            razorpayDelegate.setMerchantEventSink(merchantEventSink);
-        }
         binding.addActivityResultListener(razorpayDelegate);
     }
 

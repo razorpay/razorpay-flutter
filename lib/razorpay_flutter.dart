@@ -175,6 +175,7 @@ class Razorpay {
     };
     listeners[handler] = _eventEmitter.on(event, null, cb);
     Future(() => _deliverUndelivered(event));
+    _channel.setMethodCallHandler(_handlePlatformCall);
     _resync();
   }
 
@@ -188,11 +189,21 @@ class Razorpay {
     _eventEmitter.clear();
   }
 
+  /// The platform reports a result that has no [open] call waiting, for example
+  /// after Android restarted the app during checkout.
+  Future<void> _handlePlatformCall(MethodCall call) async {
+    // Without listeners the result stays on the platform for the next on().
+    if (call.method == 'replyPending' && _listeners.isNotEmpty) {
+      _resync();
+    }
+  }
+
   /// Retrieves lost responses from platform
   void _resync() async {
     var response = await _invoke('resync');
     if (response is Map && response['type'] != null) {
       _handleResult(response);
+      _resync();
     }
   }
 

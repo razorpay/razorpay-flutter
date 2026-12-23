@@ -290,6 +290,65 @@ void main() {
         }, count: 1));
       });
 
+      group('waiting on the platform', () {
+        late List<Map<dynamic, dynamic>> pending;
+
+        Future<void> reportPending(String paymentId) async {
+          pending.add({
+            'type': 0,
+            'data': {'razorpay_payment_id': paymentId}
+          });
+          await TestDefaultBinaryMessengerBinding
+              .instance.defaultBinaryMessenger
+              .handlePlatformMessage(
+                  channel.name,
+                  channel.codec
+                      .encodeMethodCall(const MethodCall('replyPending')),
+                  (_) {});
+          await pumpEventQueue();
+        }
+
+        setUp(() {
+          pending = [];
+          channel.setMockMethodCallHandler((MethodCall call) async {
+            return call.method == 'resync' && pending.isNotEmpty
+                ? pending.removeAt(0)
+                : null;
+          });
+        });
+
+        test('is delivered to registered listeners', () async {
+          final paid = <String?>[];
+          razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+              (PaymentSuccessResponse r) => paid.add(r.paymentId));
+          await pumpEventQueue();
+
+          await reportPending('pay_1');
+          await reportPending('pay_2');
+
+          expect(paid, equals(['pay_1', 'pay_2']));
+        });
+
+        test('stays there after clear until the next listener', () async {
+          final cleared = <String?>[];
+          razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS,
+              (PaymentSuccessResponse r) => cleared.add(r.paymentId));
+          await pumpEventQueue();
+          razorpay.clear();
+          await reportPending('pay_1');
+          await reportPending('pay_2');
+          expect(pending, hasLength(2));
+
+          final paid = <String?>[];
+          Razorpay().on(Razorpay.EVENT_PAYMENT_SUCCESS,
+              (PaymentSuccessResponse r) => paid.add(r.paymentId));
+          await pumpEventQueue();
+
+          expect(cleared, isEmpty);
+          expect(paid, equals(['pay_1', 'pay_2']));
+        });
+      });
+
       test('ignores fields of the wrong type', () {
         final response =
             PaymentFailureResponse.fromMap({'code': '2', 'message': 42});

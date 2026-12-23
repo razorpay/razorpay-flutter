@@ -57,6 +57,8 @@ If you are using proguard for your builds, you need to add following lines to pr
 
 Follow [this](https://github.com/razorpay/razorpay-flutter/issues/42#issuecomment-550161626) for more details.
 
+**Android SDK version**: Each plugin release uses a fixed version of the Razorpay Android SDK. To use a newer one, add `implementation 'com.razorpay:standard-core:<version>'` to `android/app/build.gradle`.
+
 **Note for iOS**: Make sure that the minimum deployment target for your app is iOS 10.0 or higher. Also, don't forget to enable bitcode for your project.
 
 The plugin works with both of Flutter's iOS dependency managers and needs no extra setup for either:
